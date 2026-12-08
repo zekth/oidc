@@ -314,6 +314,8 @@ type Provider struct {
 	accessTokenVerifierOpts []AccessTokenVerifierOpt
 	idTokenHintVerifierOpts []IDTokenHintVerifierOpt
 	corsOpts                *cors.Options
+	// jwtProfileVerifierOpts applies to every JWT Profile assertion the Provider verifies.
+	jwtProfileVerifierOpts []JWTProfileVerifierOption
 }
 
 func (o *Provider) IssuerFromRequest(r *http.Request) string {
@@ -456,7 +458,7 @@ func (o *Provider) IDTokenHintVerifier(ctx context.Context) *IDTokenHintVerifier
 }
 
 func (o *Provider) JWTProfileVerifier(ctx context.Context) *JWTProfileVerifier {
-	return NewJWTProfileVerifier(o.Storage(), IssuerFromContext(ctx), 1*time.Hour, time.Second)
+	return NewJWTProfileVerifier(o.Storage(), IssuerFromContext(ctx), 1*time.Hour, time.Second, o.jwtProfileVerifierOpts...)
 }
 
 func (o *Provider) AccessTokenVerifier(ctx context.Context) *AccessTokenVerifier {
@@ -657,6 +659,18 @@ func WithIDTokenHintKeySet(keySet oidc.KeySet) Option {
 func WithIDTokenHintVerifierOpts(opts ...IDTokenHintVerifierOpt) Option {
 	return func(o *Provider) error {
 		o.idTokenHintVerifierOpts = opts
+		return nil
+	}
+}
+
+// WithJWTProfileVerifierOpts sets options for every [JWTProfileVerifier] the Provider builds.
+// The Provider builds one for each JWT Profile grant and client authentication method,
+// so an option here applies to all of them.
+// For example, [WithSupportedJWTProfileSigningAlgorithms] widens the assertion "alg" allow-list.
+// Without this option the allow-list stays RS256, ES256 and PS256.
+func WithJWTProfileVerifierOpts(opts ...JWTProfileVerifierOption) Option {
+	return func(o *Provider) error {
+		o.jwtProfileVerifierOpts = opts
 		return nil
 	}
 }
