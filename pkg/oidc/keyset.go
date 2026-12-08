@@ -105,5 +105,5 @@ func algToKeyType(key any, alg string) bool {
 		_, ok := key.(ed25519.PublicKey)
 		return ok
 	}
-	return false
+	return mldsaKeyMatchesAlg(key, alg)
 }

@@ -59,6 +59,17 @@ func SubjectCheck(check func(request *oidc.JWTTokenRequest) error) JWTProfileVer
 	}
 }
 
+// WithSupportedJWTProfileSigningAlgorithms sets the signature algorithms accepted for the assertion.
+// The list applies to the "alg" header of the assertion.
+// An empty list keeps the default of [oidc.CheckSignature]: RS256, ES256 and PS256.
+// Add "ML-DSA-44", "ML-DSA-65" or "ML-DSA-87" to accept ML-DSA assertions.
+// Each accepted signature still verifies against the key from Storage.
+func WithSupportedJWTProfileSigningAlgorithms(algs ...string) JWTProfileVerifierOption {
+	return func(verifier *JWTProfileVerifier) {
+		verifier.SupportedSignAlgs = algs
+	}
+}
+
 // VerifyJWTAssertion verifies the assertion string from JWT Profile (authorization grant and client authentication)
 //
 // checks audience, exp, iat, signature and that issuer and sub are the same
@@ -92,7 +103,7 @@ func VerifyJWTAssertion(ctx context.Context, assertion string, v *JWTProfileVeri
 	if keySet == nil {
 		keySet = &jwtProfileKeySet{storage: v.Storage, clientID: request.Issuer}
 	}
-	if err = oidc.CheckSignature(ctx, assertion, payload, request, nil, keySet); err != nil {
+	if err = oidc.CheckSignature(ctx, assertion, payload, request, v.SupportedSignAlgs, keySet); err != nil {
 		return nil, err
 	}
 	return request, nil

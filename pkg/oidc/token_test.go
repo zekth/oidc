@@ -1,12 +1,17 @@
 package oidc
 
 import (
+	"crypto/sha256"
+	"crypto/sha3"
+	"crypto/sha512"
+	"encoding/base64"
 	"encoding/json"
 	"testing"
 	"time"
 
 	jose "github.com/go-jose/go-jose/v4"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"golang.org/x/text/language"
 )
 
@@ -172,6 +177,96 @@ func TestNewAccessTokenClaims(t *testing.T) {
 
 func TestIDTokenClaims_GetAccessTokenHash(t *testing.T) {
 	assert.Equal(t, idTokenData.AccessTokenHash, idTokenData.GetAccessTokenHash())
+}
+
+func TestClaimHashMLDSA(t *testing.T) {
+	const accessToken = "an-access-token-value"
+
+	// Derived independently of ClaimHash: the OIDC Token Hash Algorithm Implementer's Guide
+	// assigns SHAKE256 with a 64 byte output to ML-DSA, and OIDC Core 3.1.3.6 keeps the
+	// left-most half, so the first 32 of those 64 bytes.
+	want := base64.RawURLEncoding.EncodeToString(sha3.SumSHAKE256([]byte(accessToken), 64)[:32])
+	require.Len(t, want, 43)
+
+	for _, algorithm := range []jose.SignatureAlgorithm{jose.MLDSA44, jose.MLDSA65, jose.MLDSA87} {
+		t.Run(string(algorithm), func(t *testing.T) {
+			got, err := ClaimHash(accessToken, algorithm)
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+			assert.Len(t, got, 43)
+		})
+	}
+}
+
+func TestClaimHashMLDSAIgnoresParameterSet(t *testing.T) {
+	// The hash depends on the algorithm family, not on the ML-DSA parameter set.
+	const accessToken = "YmJiZTAwYmYtMzgyOC00NzhkLTkyOTItNjJjNDM3MGYzOWIy9sFhvH8K_x8UIHj1osisS57f5DduL"
+
+	want, err := ClaimHash(accessToken, jose.MLDSA44)
+	require.NoError(t, err)
+	require.NotEmpty(t, want)
+
+	for _, algorithm := range []jose.SignatureAlgorithm{jose.MLDSA65, jose.MLDSA87} {
+		got, err := ClaimHash(accessToken, algorithm)
+		require.NoError(t, err)
+		assert.Equal(t, want, got, "ClaimHash(%s) must equal ClaimHash(ML-DSA-44)", algorithm)
+	}
+}
+
+func TestClaimHashMLDSADiffersFromSHA512(t *testing.T) {
+	// A SHA-512 fallback would pass a length check, so pin the value itself.
+	const accessToken = "an-access-token-value"
+
+	got, err := ClaimHash(accessToken, jose.MLDSA44)
+	require.NoError(t, err)
+
+	digest := sha512.Sum512([]byte(accessToken))
+	sha512Left256 := base64.RawURLEncoding.EncodeToString(digest[:sha512.Size/2])
+	assert.NotEqual(t, sha512Left256, got)
+	assert.Equal(t, "5KIy0GtWuM1dFAVBO_j-KFyI-A2XrLl2rLkLCh4eEoE", got)
+}
+
+func TestClaimHashExistingAlgorithmsUnchanged(t *testing.T) {
+	const accessToken = "YmJiZTAwYmYtMzgyOC00NzhkLTkyOTItNjJjNDM3MGYzOWIy9sFhvH8K_x8UIHj1osisS57f5DduL"
+
+	digest256 := sha256.Sum256([]byte(accessToken))
+	digest384 := sha512.Sum384([]byte(accessToken))
+	digest512 := sha512.Sum512([]byte(accessToken))
+
+	tests := []struct {
+		algorithm jose.SignatureAlgorithm
+		want      string
+	}{
+		{
+			algorithm: jose.RS256,
+			want:      base64.RawURLEncoding.EncodeToString(digest256[:sha256.Size/2]),
+		},
+		{
+			algorithm: jose.ES384,
+			want:      base64.RawURLEncoding.EncodeToString(digest384[:sha512.Size384/2]),
+		},
+		{
+			// EdDSA stays on SHA-512, as the OIDC guide specifies for the Ed25519 parameter set.
+			algorithm: jose.EdDSA,
+			want:      base64.RawURLEncoding.EncodeToString(digest512[:sha512.Size/2]),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.algorithm), func(t *testing.T) {
+			got, err := ClaimHash(accessToken, tt.algorithm)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+
+	// Pin the literal values as well, so a change in the reference computation cannot hide one.
+	rs256, err := ClaimHash(accessToken, jose.RS256)
+	require.NoError(t, err)
+	assert.Equal(t, "xsZZrUssMXjL3FBlzoSh2g", rs256)
+
+	edDSAHash, err := ClaimHash(accessToken, jose.EdDSA)
+	require.NoError(t, err)
+	assert.Equal(t, "p2LHG4H-8pYDc0hyVOo3iIHvZJUqe9tbj3jESOuXbkY", edDSAHash)
 }
 
 func TestIDTokenClaims_SetUserInfo(t *testing.T) {

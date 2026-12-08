@@ -328,7 +328,13 @@ func NewJWTProfileAssertion(userID, keyID string, audience []string, key []byte,
 	return j
 }
 
+// ClaimHash returns the OIDC ID Token hash claim value for claim.
+// OIDC Core 3.1.3.6 keeps the base64url encoding of the left-most half of the hash.
 func ClaimHash(claim string, sigAlgorithm jose.SignatureAlgorithm) (string, error) {
+	if xof, outLen, ok := crypto.GetXOFHashAlgorithm(sigAlgorithm); ok {
+		return crypto.HashStringXOF(xof, outLen, claim, true), nil
+	}
+
 	hash, err := crypto.GetHashAlgorithm(sigAlgorithm)
 	if err != nil {
 		return "", err
